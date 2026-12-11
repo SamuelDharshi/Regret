@@ -10,6 +10,7 @@ import {
   valueInQuote,
   type VaultView,
 } from "./lib";
+import { Footer, Landing, Navbar, TxLink } from "./Shell";
 
 // Screens (PRD §8.4): Dashboard · My Loans · Grace Vaults (owner / taker) · Protocol.
 // "Undo a sale" (RFQ) is the P1 flow, driven from the CLI: `regret-sell`.
@@ -42,7 +43,7 @@ export function App() {
   const [grace, setGrace] = useState<Grace | null>(null);
   const [tab, setTab] = useState<"dash" | "loans" | "owner" | "taker" | "protocol">("dash");
   const [err, setErr] = useState<string>("");
-  const [note, setNote] = useState<string>("");
+  const [note, setNote] = useState<{ label: string; hash: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<{ price?: { num: bigint; den: bigint; at: number }; loans: LoanView[]; vaults: VaultView[]; now: number; me: string; params?: GraceParams; pending?: unknown }>({ loans: [], vaults: [], now: 0, me: "" });
 
@@ -72,12 +73,12 @@ export function App() {
   useEffect(() => { void refresh(); const t = setInterval(() => void refresh(), 15_000); return () => clearInterval(t); }, [refresh]);
 
   const run = async (label: string, build: () => Promise<BuiltTxLike>) => {
-    setBusy(true); setErr(""); setNote("");
+    setBusy(true); setErr(""); setNote(null);
     try {
       const built = await build();
       await built.sign();
       await built.submit();
-      setNote(`${label}: submitted ${built.txHash}`);
+      setNote({ label, hash: built.txHash });
       setTimeout(() => void refresh(), 20_000);
     } catch (e) { setErr(humanError(e)); } finally { setBusy(false); }
   };
@@ -87,19 +88,7 @@ export function App() {
   const mine = (v: VaultView) => v.datum.rightPayout === myHash;
   const taking = (v: VaultView) => v.datum.taker === myHash;
 
-  if (!grace) {
-    return (
-      <main>
-        <h1>Regret</h1>
-        <p className="sub">After a liquidation or a panic sale, buy your asset back at the price it was taken at.</p>
-        {err && <div className="err">{err}</div>}
-        <div className="card"><div className="muted">Connect a CIP-30 wallet on {NETWORK}</div>
-          {wallets.length === 0 && <p className="warn">No wallet found (Eternl / Lace / Vespr).</p>}
-          {wallets.map((w) => <button key={w.id} style={{ marginRight: 8, marginTop: 8 }} onClick={() => void connect(w.id)}>{w.name}</button>)}
-        </div>
-      </main>
-    );
-  }
+  if (!grace) return <Landing error={err} wallets={wallets} onConnect={(id) => void connect(id)} network={NETWORK} />;
 
   const countdown = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -117,7 +106,7 @@ export function App() {
           <div className={`banner ${delta < 0n ? "err" : ""}`}>Buy back now: {delta >= 0n ? "+" : "-"}${fmt(delta < 0n ? -delta : delta)} vs walking away (ADA now worth ${fmt(worth)}; you pay ${fmt(total + d.protocolFeeQty)})</div>
         )}
         <div className="row" style={{ marginTop: 8 }}>
-          <span className="muted">{d.kind} · <code>{v.utxo.input.txHash.slice(0, 12)}…#{v.utxo.input.outputIndex}</code></span>
+          <span className="muted">{d.kind} · <TxLink network={NETWORK} hash={v.utxo.input.txHash} /></span>
           {as === "owner" && <button disabled={busy || left <= 0 || !!data.params?.pauseProtocol} onClick={() => void run("Buy back", () => grace.exercise(v.utxo as UTxO))}>Buy back</button>}
           {as === "taker" && <button className="alt" disabled={busy || left > 0} onClick={() => void run("Claim", () => grace.claim(v.utxo as UTxO))}>Claim</button>}
         </div>
@@ -126,15 +115,14 @@ export function App() {
   };
 
   return (
+    <>
+    <Navbar>{(["dash", "loans", "owner", "taker", "protocol"] as const).map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{{ dash: "Dashboard", loans: "Loans", owner: "Buy back", taker: "Claims", protocol: "Protocol" }[t]}</button>)}</Navbar>
     <main>
-      <h1>Regret</h1>
-      <p className="sub">Network {NETWORK} · wallet <code>{data.me.slice(0, 24)}…</code></p>
       {err && <div className="err">{err}</div>}
-      {note && <div className="banner">{note}</div>}
-      <nav>{(["dash", "loans", "owner", "taker", "protocol"] as const).map((t) => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{{ dash: "Dashboard", loans: "My Loans", owner: "Grace Vaults (owner)", taker: "Grace Vaults (taker)", protocol: "Protocol" }[t]}</button>)}</nav>
+      {note && <div className="banner">{note.label} submitted · <TxLink network={NETWORK} hash={note.hash} /></div>}
 
       {tab === "dash" && (<>
-        <h2>Oracle price</h2>
+        <h2>Price</h2>
         <div className="card"><b>1 ADA = {price ? (Number(price.num) / Number(price.den)).toFixed(4) : "…"} USDM</b><div className="muted">updated {price ? new Date(price.at).toLocaleString() : "…"} (self-operated feed)</div>
           {demo && <div style={{ marginTop: 8 }}>
             <input value={newPrice} onChange={(e) => setNewPrice(e.target.value)} /> <button disabled={busy} onClick={() => void run("Set price", () => grace.setPrice(BigInt(Math.round(Number(newPrice) * 1e6))))}>Set price</button>{" "}
@@ -156,14 +144,16 @@ export function App() {
         {data.loans.filter((l) => l.datum.ownerAddr === myHash).map((l) => loanCard(l, true))}
       </>)}
 
-      {tab === "owner" && (<><h2>Grace Vaults - you can buy back</h2>{data.vaults.filter(mine).map((v) => vaultCard(v, "owner"))}{data.vaults.filter(mine).length === 0 && <p className="muted">None. You have no liquidated or sold positions in a grace window.</p>}</>)}
-      {tab === "taker" && (<><h2>Grace Vaults - you are the taker</h2>{data.vaults.filter(taking).map((v) => vaultCard(v, "taker"))}{data.vaults.filter(taking).length === 0 && <p className="muted">None.</p>}</>)}
+      {tab === "owner" && (<><h2>Buy back</h2>{data.vaults.filter(mine).map((v) => vaultCard(v, "owner"))}{data.vaults.filter(mine).length === 0 && <p className="muted">None. You have no liquidated or sold positions in a grace window.</p>}</>)}
+      {tab === "taker" && (<><h2>Claims</h2>{data.vaults.filter(taking).map((v) => vaultCard(v, "taker"))}{data.vaults.filter(taking).length === 0 && <p className="muted">None.</p>}</>)}
 
       {tab === "protocol" && (<><h2>Settings (ContractsLibrary)</h2>
         <div className="card"><pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify(data.params, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2)}</pre></div>
         <h2>Pending proposal</h2><div className="card"><pre style={{ margin: 0 }}>{data.pending ? JSON.stringify(data.pending, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2) : "none - changes take a propose, wait, apply cycle."}</pre></div>
         <h2>Deployed scripts</h2><div className="card"><div className="muted">vault</div><code>{grace.scripts.vault.address}</code><div className="muted">market</div><code>{grace.scripts.market?.address}</code><div className="muted">oracle</div><code>{grace.scripts.oracle?.address}</code></div></>)}
     </main>
+    <Footer />
+    </>
   );
 
   function loanCard(l: LoanView, actions = false) {
