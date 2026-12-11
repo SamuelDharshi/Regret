@@ -1,0 +1,63 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Regret</title>
+<style>
+@page{size:1280px 720px;margin:0}
+*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;color:#e6e9ef;background:#0e1116}
+.s{width:1280px;height:720px;padding:56px 72px;page-break-after:always;background:#0e1116;position:relative;overflow:hidden}
+h1{font-size:56px;margin:0 0 12px}h2{font-size:38px;margin:0 0 24px;color:#7cb4ff}p,li{font-size:23px;line-height:1.45;color:#c9d1de}
+.big{font-size:84px;font-weight:800;color:#4ade80;margin:8px 0}.mut{color:#8b97a8;font-size:18px}
+table{border-collapse:collapse;width:100%;font-size:17px}td,th{border:1px solid #263041;padding:7px 10px;text-align:left;vertical-align:top}th{background:#171c24;color:#9fb0c8}
+.k{background:#171c24;border:1px solid #263041;border-radius:10px;padding:14px 18px;margin:10px 0}.r{color:#f87171}.g{color:#4ade80}
+.foot{position:absolute;bottom:22px;left:72px;font-size:14px;color:#5b6678}
+</style></head><body>
+
+<div class="s"><h1>Regret</h1><p style="font-size:32px;color:#7cb4ff">Undo for selling.</p>
+<p>After a liquidation or a panic sale, you get a short, exclusive window to buy your asset back at the price it was taken from you - the counterparty still profits.</p>
+<p class="mut">Cardano DevX Hackathon · DeFi track · Aiken + ContractsLibrary + MeshJS</p></div>
+
+<div class="s"><h2>The problem</h2><p>DeFi gives users no second chance after a forced or regretted sale.</p>
+<div class="big">$630M</div><p>liquidated in a single day on crypto lending protocols (reported 6 Dec 2026, a record).</p>
+<div class="big" style="color:#fbbf24">10-30%</div><p>of liquidated value is realized loss once penalties and missed recoveries are counted (Bank of Canada staff paper).</p>
+<p class="mut">Wicks liquidate solvent users; Liqwid has no margin calls; no Cardano protocol offers post-liquidation buyback.</p></div>
+
+<div class="s"><h2>The primitive: Buyback Vault</h2>
+<div class="k">A UTxO holding the asset, naming one <b>right-holder</b>, a fixed <b>strike</b> and an <b>expiry</b>.</div>
+<div class="k"><b>Before expiry</b> only the right-holder can pay the strike and take the asset back.</div>
+<div class="k"><b>After expiry</b> the taker (liquidator / market maker) claims the asset.</div>
+<p>One vault validator + one integration adapter. Works for liquidations <i>and</i> voluntary sales.</p></div>
+
+<div class="s"><h2>Why we are different</h2>
+<table><tr><th>Existing</th><th>What it does</th><th>Our difference</th></tr>
+<tr><td>Miqado (IACR 2023/254)</td><td>Reversible call options; supporters top up before liquidation</td><td>We act after the loss. Complementary.</td></tr>
+<tr><td>Aegis (Flux Point, preprod)</td><td>Insurance: premium for a fixed cash payout</td><td>No premium pool; the user recovers the actual asset.</td></tr>
+<tr><td>DeFi Saver (Ethereum)</td><td>Pre-liquidation automation</td><td>Prevention only; no undo.</td></tr>
+<tr><td>Compound partial repay</td><td>Repay before liquidation</td><td>Not after liquidation.</td></tr>
+<tr><td>Liqwid, Indigo</td><td>Liquidations are final</td><td>We add the missing post-liquidation layer.</td></tr></table></div>
+
+<div class="s"><h2>Three steps ahead</h2>
+<div class="k"><b>1. Forced and voluntary loss</b> - liquidations and panic sells use the same vault.</div>
+<div class="k"><b>2. The taker always profits</b> - strike = debt + bonus + fee; the user's right is exclusive and time-boxed, so it cannot be front-run.</div>
+<div class="k"><b>3. Protocol-agnostic with ContractsLibrary</b> - params in timelocked Settings; rights held by any credential through <code>is_authorized</code> (key, multisig, DAO, smart wallet).</div>
+<p><i>Every DeFi protocol protects lenders from borrowers. Regret protects borrowers from bad timing - without costing lenders anything.</i></p></div>
+
+<div class="s"><h2>Demo (both branches)</h2>
+<p>1 Loan at 0.50 → 2 price crashes to 0.30, keeper liquidates → 3 vault opens with a countdown → 4 price recovers: <span class="g">"Buy back now: +$X vs walking away"</span> → 5 owner buys back; taker receives strike + fee.</p>
+<p>Second case: owner does nothing → window expires → taker claims. Fair to lenders.</p>
+<p>Also: "Undo a sale" - a voluntary sale with a prepaid buyback premium.</p>
+<p class="mut">All on Cardano preprod: real validators, real transactions.</p></div>
+
+<div class="s"><h2>Business model &amp; go-to-market</h2>
+<div class="k"><b>Revenue:</b> protocol fee (bps) on every exercise · integration licence / revenue share with venues · market-maker premium spread on "Undo a sale".</div>
+<div class="k"><b>Go-to-market:</b> Cardano venues first (Liqwid, Indigo, Strike, Atlas) through a one-hook adapter, then any UTxO chain.</div>
+<p class="mut">Adapter spec: docs/ADAPTER.md. No live mainnet protocol is integrated by this repo.</p></div>
+
+<div class="s"><h2>Tooling story</h2>
+<p>Scaffolded with <b>cardano-init</b> (<code>--contracts-library</code>). From ContractsLibrary: <b>Settings</b> (params, propose → delay → apply) and <b>authorization.is_authorized</b> (pluggable right-holder / taker).</p>
+<p>Verified by Aiken unit and property tests, including double-satisfaction, underpayment, wrong-recipient, paused and stale-oracle attacks; plus a devnet end-to-end suite.</p>
+<p>We would contribute the buyback vault back as a library candidate.</p></div>
+
+<div class="s"><h2>Honest risks</h2>
+<div class="k"><b class="r">Taker price risk.</b> During the window the taker cannot instantly sell the collateral. Compensation = liquidation bonus + buyback fee; venues tune the window per asset volatility; liquidators can hedge.</div>
+<div class="k"><b>Oracle.</b> Our demo feed is self-operated (freshness-checked); production swaps in Charli3 / Orcfax.</div>
+<div class="k"><b>Maturity.</b> ContractsLibrary is beta and unaudited; this code is unaudited.</div></div>
+
+</body></html>
