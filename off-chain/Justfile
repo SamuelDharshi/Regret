@@ -1,0 +1,100 @@
+# Off-chain component (MeshJS + contracts-library, beta) — GiftCard gated by
+# the Settings protocol's pause flag
+# Part of regret
+#
+# @meshsdk/core is pinned exactly in package.json, within the Mesh 2 peer
+# range of @contracts-library/meshjs, whose Settings parts src/settings.ts
+# builds with a Mesh TxBuilder. Since 1.9.2, MeshWallet caches the wallet's
+# UTxOs for 10 s; a submit clears that cache as long as the wallet and the
+# contracts share one provider object (see src/node.ts). Otherwise a
+# transaction built right after another one spends UTxOs that one already
+# spent ("Unknown transaction input"). Re-run the devnet integration test
+# before bumping either package.
+
+# Install dependencies only when needed — node_modules is missing, or
+# package.json changed since the last install. Keeps repeat runs fast and quiet
+# (no npm output at all when deps are already up to date).
+#`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
+# Delete node_modules (or `just clean`) to force a fresh install.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the importable library into dist/ (JS + type declarations).
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Every recipe below sends REAL transactions to the chain in ../.env
+# (CARDANO_NETWORK=preprod by default; a local Yaci devnet when INDEXER_URL is set).
+# Roles: --as operator|borrower|liquidator|marketmaker picks MNEMONIC[_ROLE].
+
+status: _install
+    npx tsx src/cli.ts status
+
+dev: status
+
+# Launch GraceSettings (delay = ms between propose and apply; flags: --min-window --max-window --window --threshold --bonus --fee --protocol-fee --oracle-age)
+settings-init delay="3600000" *flags: _install
+    npx tsx src/cli.ts settings-init {{delay}} {{flags}}
+
+propose *flags: _install
+    npx tsx src/cli.ts propose {{flags}}
+
+apply: _install
+    npx tsx src/cli.ts apply
+
+pause: _install
+    npx tsx src/cli.ts propose --pause true
+
+unpause: _install
+    npx tsx src/cli.ts propose --pause false
+
+send role ada usdm="": _install
+    npx tsx src/cli.ts send {{role}} {{ada}} {{usdm}}
+
+usdm-mint amount: _install
+    npx tsx src/cli.ts usdm-mint {{amount}}
+
+oracle-init price: _install
+    npx tsx src/cli.ts oracle-init {{price}}
+
+oracle-set price: _install
+    npx tsx src/cli.ts oracle-set {{price}}
+
+pool-init amount: _install
+    npx tsx src/cli.ts pool-init {{amount}}
+
+borrow ada usdm: _install
+    npx tsx src/cli.ts borrow {{ada}} {{usdm}} --as borrower
+
+loans: _install
+    npx tsx src/cli.ts loans
+
+repay ref: _install
+    npx tsx src/cli.ts repay {{ref}} --as borrower
+
+liquidate ref: _install
+    npx tsx src/cli.ts liquidate {{ref}} --as liquidator
+
+vaults: _install
+    npx tsx src/cli.ts vaults
+
+exercise ref: _install
+    npx tsx src/cli.ts exercise {{ref}} --as borrower
+
+claim ref: _install
+    npx tsx src/cli.ts claim {{ref}} --as liquidator
+
+extend ref expiry: _install
+    npx tsx src/cli.ts extend {{ref}} {{expiry}} --as liquidator
+
+regret-sell ada price premium window: _install
+    npx tsx src/cli.ts regret-sell {{ada}} {{price}} {{premium}} {{window}} --as borrower
+
+keeper interval="10000": _install
+    npx tsx src/cli.ts keeper {{interval}} --as liquidator
+
+clean:
+    @rm -rf node_modules dist
